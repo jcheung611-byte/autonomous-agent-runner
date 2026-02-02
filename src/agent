@@ -1,0 +1,65 @@
+#!/bin/bash
+set -euo pipefail
+
+AGENT_DIR="$HOME/.agent"
+
+# Ensure agent directory exists
+if [[ ! -d "$AGENT_DIR" ]]; then
+    echo "ERROR: ~/.agent/ not found. Please reinstall."
+    exit 1
+fi
+
+# Check for required dependencies
+if ! command -v python3 >/dev/null; then
+    echo "ERROR: python3 not found"
+    exit 1
+fi
+
+if ! command -v jq >/dev/null; then
+    echo "ERROR: jq not found. Install with: brew install jq"
+    exit 1
+fi
+
+# Check for API key
+if [[ -z "${ANTHROPIC_API_KEY:-}" ]]; then
+    echo "ERROR: ANTHROPIC_API_KEY environment variable not set"
+    echo "Add to ~/.zshrc: export ANTHROPIC_API_KEY='your-key-here'"
+    exit 1
+fi
+
+# Parse command
+COMMAND="${1:-}"
+shift || true
+
+case "$COMMAND" in
+    init)
+        bash "$AGENT_DIR/agent_init.sh" "$@"
+        ;;
+    run)
+        bash "$AGENT_DIR/agent_run.sh" "$@"
+        ;;
+    status)
+        bash "$AGENT_DIR/agent_status.sh" "$@"
+        ;;
+    *)
+        cat <<EOF
+Agent Runner - Autonomous task execution for git repos
+
+Usage:
+  agent init <repo_path>     Initialize repo with .agent/ directory
+  agent run <repo_path>      Execute pending tasks autonomously
+  agent status <repo_path>   Show current status and next task
+
+Environment:
+  ANTHROPIC_API_KEY          Required: Your Anthropic API key
+  AGENT_MAX_TASKS            Optional: Override max tasks per run (default: 2)
+
+Examples:
+  agent init .
+  agent run ~/projects/my-app
+  agent status .
+EOF
+        [[ -z "$COMMAND" ]] || echo "Unknown command: $COMMAND"
+        exit 1
+        ;;
+esac
