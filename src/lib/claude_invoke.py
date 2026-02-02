@@ -38,17 +38,111 @@ def list_files(path="."):
     except Exception as e:
         return f"Error listing files: {e}"
 
-def execute_bash(command):
-    """Tool: Execute bash command (read-only operations only)"""
-    # Whitelist only safe, read-only commands
-    safe_commands = ['ls', 'cat', 'grep', 'find', 'pwd', 'git status', 'git diff', 'git log']
-    if not any(command.strip().startswith(cmd) for cmd in safe_commands):
-        return f"Error: Command '{command}' not in safe whitelist"
-
+def ripgrep(query, path=".", case_insensitive=False, file_type=None):
+    """Tool: Search for pattern in files using ripgrep"""
     try:
         import subprocess
-        result = subprocess.run(command, shell=True, capture_output=True, text=True, timeout=10)
+        cmd = ["rg", query, path]
+        if case_insensitive:
+            cmd.insert(1, "-i")
+        if file_type:
+            cmd.extend(["-t", file_type])
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        return result.stdout if result.stdout else "No matches found"
+    except Exception as e:
+        return f"Error running ripgrep: {e}"
+
+def glob_files(pattern):
+    """Tool: Find files matching glob pattern"""
+    try:
+        import glob
+        matches = glob.glob(pattern, recursive=True)
+        if not matches:
+            return "No files found matching pattern"
+        return "\n".join(sorted(matches))
+    except Exception as e:
+        return f"Error running glob: {e}"
+
+def edit_file(path, find, replace, count=1):
+    """Tool: Safely replace text in file with bounds checking"""
+    try:
+        with open(path, 'r') as f:
+            content = f.read()
+
+        # Safety: check that find string exists
+        if find not in content:
+            return f"Error: Find string not found in {path}"
+
+        # Safety: check occurrence count
+        occurrences = content.count(find)
+        if occurrences > count:
+            return f"Error: Found {occurrences} occurrences, expected {count}. Use count parameter to allow multiple replacements."
+
+        new_content = content.replace(find, replace, count)
+
+        with open(path, 'w') as f:
+            f.write(new_content)
+
+        return f"Successfully edited {path}"
+    except Exception as e:
+        return f"Error editing file: {e}"
+
+def apply_patch(path, patch):
+    """Tool: Apply unified diff patch to file"""
+    try:
+        import subprocess
+        import tempfile
+        with tempfile.NamedTemporaryFile(mode='w', delete=False, suffix='.patch') as f:
+            f.write(patch)
+            patch_file = f.name
+
+        result = subprocess.run(['patch', path, patch_file],
+                              capture_output=True, text=True, timeout=10)
+        os.unlink(patch_file)
+
+        if result.returncode == 0:
+            return f"Successfully applied patch to {path}"
+        else:
+            return f"Patch failed: {result.stderr}"
+    except Exception as e:
+        return f"Error applying patch: {e}"
+
+def execute_bash(command):
+    """Tool: Execute bash command (read-only and safe dev commands)"""
+    import subprocess
+
+    # Whitelist: read-only commands
+    safe_readonly = ['ls', 'cat', 'grep', 'find', 'pwd',
+                    'git status', 'git diff', 'git log', 'git branch']
+
+    # Whitelist: dev/build commands (NEW)
+    safe_dev = ['npm run build', 'npm run test', 'npm run lint', 'npm test',
+                'npm run typecheck', 'yarn build', 'pnpm build',
+                'pytest', 'pytest -v', 'pytest -q',
+                'npx tsc', 'npx eslint']
+
+    # Blocklist: dangerous commands
+    dangerous = ['rm -rf', 'sudo', 'curl', 'wget', 'npm install',
+                'git push', 'git reset --hard']
+
+    # Check dangerous first
+    if any(danger in command for danger in dangerous):
+        return f"Error: Dangerous command blocked: {command}"
+
+    # Check against whitelists
+    allowed = (any(command.strip().startswith(safe) for safe in safe_readonly) or
+              any(command.strip().startswith(safe) for safe in safe_dev))
+
+    if not allowed:
+        return f"Error: Command '{command}' not in whitelist"
+
+    # Execute with timeout (120s for builds)
+    try:
+        result = subprocess.run(command, shell=True, capture_output=True,
+                              text=True, timeout=120)
         return result.stdout + result.stderr
+    except subprocess.TimeoutExpired:
+        return f"Error: Command timed out after 120 seconds"
     except Exception as e:
         return f"Error executing command: {e}"
 
@@ -102,7 +196,7 @@ TOOLS = [
     },
     {
         "name": "execute_bash",
-        "description": "Execute safe, read-only bash commands like ls, cat, grep, git status. Write operations are not allowed.",
+        "description": "Execute safe bash commands including read-only operations (ls, cat, grep, git status) and build/test commands (npm run build, npm test, pytest). Dangerous commands are blocked.",
         "input_schema": {
             "type": "object",
             "properties": {
@@ -112,6 +206,93 @@ TOOLS = [
                 }
             },
             "required": ["command"]
+        }
+    },
+    {
+        "name": "ripgrep",
+        "description": "Search for text patterns in files using ripgrep. More powerful than grep. Use for finding code patterns, variable usage, imports, function definitions, etc.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Search pattern (regex supported)"
+                },
+                "path": {
+                    "type": "string",
+                    "description": "Directory to search (defaults to current directory)",
+                    "default": "."
+                },
+                "case_insensitive": {
+                    "type": "boolean",
+                    "description": "Case insensitive search",
+                    "default": False
+                },
+                "file_type": {
+                    "type": "string",
+                    "description": "File type filter (ts, js, py, jsx, tsx, etc.)"
+                }
+            },
+            "required": ["query"]
+        }
+    },
+    {
+        "name": "glob",
+        "description": "Find files matching a glob pattern like '**/*.tsx', 'components/**/*.ts', or 'src/**/test_*.py'. Use for discovering files by pattern.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "pattern": {
+                    "type": "string",
+                    "description": "Glob pattern with wildcards (**, *, ?)"
+                }
+            },
+            "required": ["pattern"]
+        }
+    },
+    {
+        "name": "edit_file",
+        "description": "Safely replace text in a file. More precise than write_file. Includes safety checks to prevent unintended changes. Use this for targeted edits to existing files.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Path to the file to edit"
+                },
+                "find": {
+                    "type": "string",
+                    "description": "Exact text to find (must match exactly)"
+                },
+                "replace": {
+                    "type": "string",
+                    "description": "Text to replace with"
+                },
+                "count": {
+                    "type": "integer",
+                    "description": "Expected number of occurrences to replace (default 1)",
+                    "default": 1
+                }
+            },
+            "required": ["path", "find", "replace"]
+        }
+    },
+    {
+        "name": "apply_patch",
+        "description": "Apply a unified diff patch to a file. Use for complex multi-line edits. Patch must be in unified diff format.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Path to the file to patch"
+                },
+                "patch": {
+                    "type": "string",
+                    "description": "Unified diff format patch"
+                }
+            },
+            "required": ["path", "patch"]
         }
     }
 ]
@@ -126,6 +307,24 @@ def process_tool_call(tool_name, tool_input):
         return list_files(tool_input.get("path", "."))
     elif tool_name == "execute_bash":
         return execute_bash(tool_input["command"])
+    elif tool_name == "ripgrep":
+        return ripgrep(
+            tool_input["query"],
+            tool_input.get("path", "."),
+            tool_input.get("case_insensitive", False),
+            tool_input.get("file_type")
+        )
+    elif tool_name == "glob":
+        return glob_files(tool_input["pattern"])
+    elif tool_name == "edit_file":
+        return edit_file(
+            tool_input["path"],
+            tool_input["find"],
+            tool_input["replace"],
+            tool_input.get("count", 1)
+        )
+    elif tool_name == "apply_patch":
+        return apply_patch(tool_input["path"], tool_input["patch"])
     else:
         return f"Unknown tool: {tool_name}"
 

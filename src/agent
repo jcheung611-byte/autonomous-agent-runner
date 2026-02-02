@@ -41,14 +41,18 @@ case "$COMMAND" in
     status)
         bash "$AGENT_DIR/agent_status.sh" "$@"
         ;;
+    diagnose)
+        bash "$AGENT_DIR/agent_diagnose.sh" "$@"
+        ;;
     *)
         cat <<EOF
 Agent Runner - Autonomous task execution for git repos
 
 Usage:
-  agent init <repo_path>     Initialize repo with .agent/ directory
-  agent run <repo_path>      Execute pending tasks autonomously
-  agent status <repo_path>   Show current status and next task
+  agent init <repo_path>         Initialize repo with .agent/ directory
+  agent run <repo_path>          Execute pending tasks autonomously
+  agent status <repo_path>       Show current status and next task
+  agent diagnose <repo> "<desc>" Investigate an issue without making changes
 
 Environment:
   ANTHROPIC_API_KEY          Required: Your Anthropic API key
@@ -58,6 +62,7 @@ Examples:
   agent init .
   agent run ~/projects/my-app
   agent status .
+  agent diagnose . "Why is the build failing?"
 EOF
         [[ -z "$COMMAND" ]] || echo "Unknown command: $COMMAND"
         exit 1
